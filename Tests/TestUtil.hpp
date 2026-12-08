@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace Tori::Testing {
-    /// @brief A fresh folder under %TEMP%, deleted with everything in it when the test ends.
+    /// @brief A fresh folder in the system temp folder, deleted with everything in it when the test ends.
     class TempDir {
     public:
         TempDir() {

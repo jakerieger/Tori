@@ -121,23 +121,23 @@ namespace Tori {
             std::vector<std::uint8_t> Buffer(4096);
 
             while (!Stop.stop_requested()) {
-                WSAPOLLFD Poll {_State.Socket.Get(), POLLRDNORM, 0};
-                WSAPoll(&Poll, 1, 50);
+                PollFd Poll {_State.Socket.Get(), POLLRDNORM, 0};
+                PollSockets(&Poll, 1, 50);
                 const Clock::time_point Now = Clock::now();
 
                 ProcessCommands(Now);
                 while (true) {
                     sockaddr_storage From {};
-                    int FromLength     = sizeof(From);
-                    const int Received = recvfrom(_State.Socket.Get(),
-                                                  reinterpret_cast<char*>(Buffer.data()),
-                                                  static_cast<int>(Buffer.size()),
-                                                  0,
-                                                  reinterpret_cast<sockaddr*>(&From),
-                                                  &FromLength);
-                    if (Received == SOCKET_ERROR) {
-                        // WSAECONNRESET is an ICMP "port unreachable" for an earlier send; keep reading
-                        if (WSAGetLastError() == WSAECONNRESET) { continue; }
+                    SockLen FromLength  = sizeof(From);
+                    const auto Received = static_cast<int>(recvfrom(_State.Socket.Get(),
+                                                                    reinterpret_cast<char*>(Buffer.data()),
+                                                                    static_cast<int>(Buffer.size()),
+                                                                    0,
+                                                                    reinterpret_cast<sockaddr*>(&From),
+                                                                    &FromLength));
+                    if (Received < 0) {
+                        // An ICMP "port unreachable" for an earlier send; keep reading
+                        if (IsPortUnreachable(LastSocketError())) { continue; }
                         break;
                     }
                     if (const auto Sender = FromSockaddr(reinterpret_cast<const sockaddr*>(&From))) {
@@ -352,11 +352,11 @@ namespace Tori {
         void SendTo(const Endpoint& To, const std::string& Packet) {
             if (To.IsV6) { return; }
             sockaddr_storage Address {};
-            const int Length = ToSockaddr(To, Address);
+            const SockLen Length = ToSockaddr(To, Address);
             sendto(_State.Socket.Get(),
                    Packet.data(),
                    static_cast<int>(Packet.size()),
-                   0,
+                   kSendFlags,
                    reinterpret_cast<const sockaddr*>(&Address),
                    Length);
         }
@@ -566,7 +566,7 @@ namespace Tori {
     };
 
     DhtNode::DhtNode(DhtSettings Settings, DhtPeersCallback OnPeers) : _Shared(std::make_shared<Shared>()) {
-        EnsureWinsock();
+        EnsureSockets();
         _Shared->Settings = std::move(Settings);
         _Shared->OnPeers  = std::move(OnPeers);
         if (_Shared->Settings.Id) {
@@ -589,10 +589,9 @@ namespace Tori {
         }
         if (!_Shared->Socket) { throw std::runtime_error("could not open the DHT socket"); }
 
-        u_long NonBlocking = 1;
-        ioctlsocket(_Shared->Socket.Get(), FIONBIO, &NonBlocking);
+        SetNonBlocking(_Shared->Socket.Get());
         sockaddr_storage Bound {};
-        int Length = sizeof(Bound);
+        SockLen Length = sizeof(Bound);
         getsockname(_Shared->Socket.Get(), reinterpret_cast<sockaddr*>(&Bound), &Length);
         _Shared->Port = FromSockaddr(reinterpret_cast<const sockaddr*>(&Bound))->Port;
 

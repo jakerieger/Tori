@@ -83,7 +83,7 @@ namespace Tori {
         }
 
         void Run() {
-            EnsureWinsock();
+            EnsureSockets();
             _Paused = _Params.StartPaused;
 
             try {
@@ -705,12 +705,12 @@ namespace Tori {
                 return;
             }
 
-            std::vector<WSAPOLLFD> Fds;
+            std::vector<PollFd> Fds;
             Fds.reserve(_Peers.size());
             for (const auto& Target : _Peers) {
                 Fds.push_back({Target->Connection->Socket(), Target->Connection->PollEvents(), 0});
             }
-            if (WSAPoll(Fds.data(), static_cast<ULONG>(Fds.size()), static_cast<INT>(kPollTimeout.count())) <= 0) {
+            if (PollSockets(Fds.data(), Fds.size(), static_cast<int>(kPollTimeout.count())) <= 0) {
                 return;
             }
 

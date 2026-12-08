@@ -28,7 +28,7 @@ namespace Tori {
     /// @brief A file's size and last-write time, used to tell whether it changed while Tori wasn't running.
     struct FileStamp {
         std::int64_t Size     = -1;  // -1 when the file doesn't exist (or is a pad file, which never does)
-        std::int64_t Modified = 0;   // FILETIME, 100 ns units
+        std::int64_t Modified = 0;   // Last write: FILETIME (100 ns units) on Windows, ns since 1970 elsewhere
 
         bool operator==(const FileStamp&) const = default;
     };

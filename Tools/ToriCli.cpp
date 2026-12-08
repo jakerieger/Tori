@@ -14,8 +14,10 @@
 #include "Meta/MagnetUri.hpp"
 #include "Meta/Metainfo.hpp"
 
-#include <windows.h>
-#include <shellapi.h>
+#if defined(_WIN32)
+    #include <windows.h>
+    #include <shellapi.h>
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -26,11 +28,27 @@
 using namespace Tori;
 using namespace std::chrono_literals;
 
-int main() {
-    int Count         = 0;
-    LPWSTR* Arguments = CommandLineToArgvW(GetCommandLineW(), &Count);
-    std::vector<std::wstring> Args(Arguments + 1, Arguments + Count);
-    LocalFree(Arguments);
+namespace {
+    /// The arguments after the program name, in UTF-8.
+    std::vector<std::string> Arguments([[maybe_unused]] const int Count, [[maybe_unused]] char** Values) {
+#if defined(_WIN32)
+        // argv is in the ANSI code page; the wide command line keeps every character
+        int WideCount  = 0;
+        LPWSTR* Wide   = CommandLineToArgvW(GetCommandLineW(), &WideCount);
+        std::vector<std::string> Result;
+        for (int I = 1; I < WideCount; ++I) {
+            Result.push_back(WideToUtf8(Wide[I]));
+        }
+        LocalFree(Wide);
+        return Result;
+#else
+        return Count > 1 ? std::vector<std::string>(Values + 1, Values + Count) : std::vector<std::string>();
+#endif
+    }
+}  // namespace
+
+int main(const int Count, char** Values) {
+    const std::vector<std::string> Args = Arguments(Count, Values);
 
     if (Args.size() < 2) {
         std::fprintf(stderr,
@@ -43,14 +61,14 @@ int main() {
     int TimeoutMinutes = 60;
     int SeedMinutes    = 0;  // Keep seeding this long after the download completes
     for (std::size_t I = 2; I < Args.size(); ++I) {
-        if (Args[I] == L"--loopback-listen") {
+        if (Args[I] == "--loopback-listen") {
             Settings.LoopbackOnly = true;  // No inbound peers, but no firewall prompt either
-        } else if (Args[I] == L"--timeout-minutes" && I + 1 < Args.size()) {
+        } else if (Args[I] == "--timeout-minutes" && I + 1 < Args.size()) {
             TimeoutMinutes = std::stoi(Args[++I]);
-        } else if (Args[I] == L"--seed-minutes" && I + 1 < Args.size()) {
+        } else if (Args[I] == "--seed-minutes" && I + 1 < Args.size()) {
             SeedMinutes = std::stoi(Args[++I]);
-        } else if (Args[I] == L"--state" && I + 1 < Args.size()) {
-            Settings.StateFolder = Args[++I];
+        } else if (Args[I] == "--state" && I + 1 < Args.size()) {
+            Settings.StateFolder = PathFromUtf8(Args[++I]);
         }
     }
 
@@ -58,16 +76,17 @@ int main() {
         Session Engine(Settings);
         TorrentId Id = kInvalidTorrentId;
 
-        if (Args[0].starts_with(L"magnet:")) {
-            const MagnetUri Magnet = MagnetUri::Parse(WideToUtf8(Args[0]));
+        const std::filesystem::path Destination = PathFromUtf8(Args[1]);
+        if (Args[0].starts_with("magnet:")) {
+            const MagnetUri Magnet = MagnetUri::Parse(Args[0]);
             std::printf("magnet %s: %zu tracker(s), %zu peer(s)\n",
                         Magnet.Hash.ToHex().c_str(),
                         Magnet.Trackers.size(),
                         Magnet.Peers.size());
             Id = Engine.Find(Magnet.Hash).value_or(kInvalidTorrentId);
-            if (Id == kInvalidTorrentId) { Id = Engine.AddMagnet(Magnet, Args[1]); }
+            if (Id == kInvalidTorrentId) { Id = Engine.AddMagnet(Magnet, Destination); }
         } else {
-            Metainfo Meta = Metainfo::Load(Args[0]);
+            Metainfo Meta = Metainfo::Load(PathFromUtf8(Args[0]));
             std::printf("%s: %s in %d pieces of %s, %zu tracker tier(s)\n",
                         Meta.Name.c_str(),
                         FormatBytes(static_cast<double>(Meta.TotalSize)).c_str(),
@@ -75,7 +94,7 @@ int main() {
                         FormatBytes(static_cast<double>(Meta.PieceLength)).c_str(),
                         Meta.TrackerTiers.size());
             Id = Engine.Find(Meta.Hash).value_or(kInvalidTorrentId);
-            if (Id == kInvalidTorrentId) { Id = Engine.AddTorrent(std::move(Meta), Args[1]); }
+            if (Id == kInvalidTorrentId) { Id = Engine.AddTorrent(std::move(Meta), Destination); }
         }
 
         const auto StatsOf = [&] {

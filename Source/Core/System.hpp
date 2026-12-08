@@ -18,9 +18,14 @@
 #include <string>
 
 namespace Tori {
-    /// @brief The system's description of a Win32 error code, in UTF-8.
-    std::string Win32ErrorMessage(unsigned long Code);
+    /// @brief The system's description of an error code, in UTF-8: a Win32 or Winsock error on Windows, an errno
+    /// value elsewhere.
+    std::string SystemErrorMessage(int Code);
 
-    /// @brief Absolute path with the \\?\ prefix, so torrents with deep folder trees aren't limited to MAX_PATH.
-    std::wstring LongPath(const std::filesystem::path& Path);
+    /// @brief The error code of the last failed system call on this thread (GetLastError() or errno).
+    int LastSystemError();
+
+    /// @brief The path to hand to the OS. On Windows it is absolute with the \\?\ prefix, so torrents with deep
+    /// folder trees aren't limited to MAX_PATH; elsewhere it is Path unchanged.
+    std::filesystem::path LongPath(const std::filesystem::path& Path);
 }  // namespace Tori

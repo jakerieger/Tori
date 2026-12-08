@@ -23,7 +23,7 @@
 #include <vector>
 
 namespace Tori::UI {
-    /// @brief The user's Downloads folder, falling back to their profile folder.
+    /// @brief The user's Downloads folder, falling back to their home folder.
     std::filesystem::path DefaultDownloadFolder();
 
     /// @brief Where a new torrent is offered to go: the last folder used, else Downloads.
@@ -50,15 +50,19 @@ namespace Tori::UI {
     /// added. Used for links that arrive from outside, such as a browser.
     void AddMagnetLinks(ToriState& State, const std::vector<std::string>& Links);
 
-    /// @brief Command-line style arguments: .torrent paths and magnet links. Anything else is ignored.
-    void HandleArguments(ToriState& State, const std::vector<std::wstring>& Arguments);
+    /// @brief Whether File is named *.torrent, in any case.
+    bool IsTorrentFile(const std::filesystem::path& File);
+
+    /// @brief Command-line style arguments in UTF-8: .torrent paths (or file:// URLs to them) and magnet links.
+    /// Anything else is ignored.
+    void HandleArguments(ToriState& State, const std::vector<std::string>& Arguments);
 
     void PauseTorrent(ToriState& State, TorrentId Id);
     void ResumeTorrent(ToriState& State, TorrentId Id);
     void RecheckTorrent(ToriState& State, TorrentId Id);
     void RemoveTorrent(ToriState& State, TorrentId Id, bool DeleteFiles);
 
-    /// @brief Shows the torrent's file or folder in Explorer, or its destination if nothing is there yet.
+    /// @brief Shows the torrent's file or folder in the file manager, or its destination if nothing is there yet.
     void OpenTorrentFolder(const ToriState& State, TorrentId Id);
     void CopyMagnetLink(const ToriState& State, TorrentId Id);
 

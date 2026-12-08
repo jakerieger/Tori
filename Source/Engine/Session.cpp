@@ -18,7 +18,7 @@
 #include "Core/Error.hpp"
 #include "Core/FileIO.hpp"
 #include "Core/Utf8.hpp"
-#include "Core/Win32.hpp"
+#include "Core/System.hpp"
 #include "Dht/DhtNode.hpp"
 #include "Engine/Torrent.hpp"
 #include "Net/Socket.hpp"
@@ -74,12 +74,16 @@ namespace Tori {
             } catch (const ParseError&) {}
         }
 
-        void SetNonBlocking(const SOCKET Socket) {
-            u_long NonBlocking = 1;
-            ioctlsocket(Socket, FIONBIO, &NonBlocking);
+        /// Lets a restarted Tori listen on its port while the last run's connections linger in TIME_WAIT. Only off
+        /// Windows: there SO_REUSEADDR would let another program bind the same port, and TIME_WAIT never blocks.
+        void AllowAddressReuse([[maybe_unused]] const SocketHandle Socket) {
+#if !defined(_WIN32)
+            int Reuse = 1;
+            setsockopt(Socket, SOL_SOCKET, SO_REUSEADDR, &Reuse, sizeof(Reuse));
+#endif
         }
 
-        bool BindAndListen(const SOCKET Socket, const sockaddr* Address, const int Length) {
+        bool BindAndListen(const SocketHandle Socket, const sockaddr* Address, const SockLen Length) {
             return bind(Socket, Address, Length) == 0 && listen(Socket, SOMAXCONN) == 0;
         }
 
@@ -89,7 +93,8 @@ namespace Tori {
                 if (!LoopbackOnly) {
                     UniqueSocket Socket(socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP));
                     if (Socket) {
-                        DWORD V6Only = 0;
+                        AllowAddressReuse(Socket.Get());
+                        int V6Only = 0;
                         setsockopt(Socket.Get(),
                                    IPPROTO_IPV6,
                                    IPV6_V6ONLY,
@@ -107,6 +112,7 @@ namespace Tori {
 
                 UniqueSocket Socket(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
                 if (!Socket) { continue; }
+                AllowAddressReuse(Socket.Get());
                 sockaddr_in Address {};
                 Address.sin_family      = AF_INET;
                 Address.sin_addr.s_addr = htonl(LoopbackOnly ? INADDR_LOOPBACK : INADDR_ANY);
@@ -116,7 +122,7 @@ namespace Tori {
                 }
             }
             throw std::runtime_error(
-              std::format("could not listen for peers: {}", Win32ErrorMessage(WSAGetLastError())));
+              std::format("could not listen for peers: {}", SocketErrorMessage(LastSocketError())));
         }
     }  // namespace
 
@@ -139,7 +145,7 @@ namespace Tori {
     };
 
     Session::Session(SessionSettings Settings) : _Settings(std::move(Settings)), _LocalId(GeneratePeerId()) {
-        EnsureWinsock();
+        EnsureSockets();
         if (!_Settings.StateFolder.empty()) {
             std::error_code Ec;
             for (const wchar_t* Sub : {L"resume", L"torrents"}) {
@@ -156,7 +162,7 @@ namespace Tori {
         SetNonBlocking(_Listener->Socket.Get());
 
         sockaddr_storage Bound {};
-        int Length = sizeof(Bound);
+        SockLen Length = sizeof(Bound);
         getsockname(_Listener->Socket.Get(), reinterpret_cast<sockaddr*>(&Bound), &Length);
         _ListenPort = FromSockaddr(reinterpret_cast<const sockaddr*>(&Bound))->Port;
 
@@ -519,19 +525,19 @@ namespace Tori {
         Clock::time_point NextDhtSave = Clock::now() + kDhtSaveInterval;  // Once the routing table has filled up
 
         while (!Stop.stop_requested()) {
-            std::vector<WSAPOLLFD> Fds;
+            std::vector<PollFd> Fds;
             Fds.push_back({State.Socket.Get(), POLLRDNORM, 0});
             for (const Listener::PendingConnection& Entry : State.Pending) {
                 Fds.push_back({Entry.Socket.Get(), POLLRDNORM, 0});
             }
-            WSAPoll(Fds.data(), static_cast<ULONG>(Fds.size()), static_cast<INT>(kPollTimeout.count()));
+            PollSockets(Fds.data(), Fds.size(), static_cast<int>(kPollTimeout.count()));
 
             const Clock::time_point Now = Clock::now();
 
             if (Fds[0].revents & POLLRDNORM) {
                 while (State.Pending.size() < kMaxPending) {
                     sockaddr_storage From {};
-                    int FromLength = sizeof(From);
+                    SockLen FromLength = sizeof(From);
                     UniqueSocket Client(accept(State.Socket.Get(), reinterpret_cast<sockaddr*>(&From), &FromLength));
                     if (!Client) { break; }
                     const std::optional<Endpoint> Remote = FromSockaddr(reinterpret_cast<const sockaddr*>(&From));
@@ -546,12 +552,12 @@ namespace Tori {
             for (std::size_t I = 1; I < Fds.size(); ++I) {
                 if (!(Fds[I].revents & (POLLRDNORM | POLLHUP | POLLERR))) { continue; }
                 Listener::PendingConnection& Entry = State.Pending[I - 1];
-                const int Received                 = recv(Entry.Socket.Get(),
-                                          reinterpret_cast<char*>(Entry.Buffer.data() + Entry.Received),
-                                          static_cast<int>(kHandshakeSize - Entry.Received),
-                                          0);
+                const auto Received                = static_cast<int>(recv(Entry.Socket.Get(),
+                                                           reinterpret_cast<char*>(Entry.Buffer.data() + Entry.Received),
+                                                           static_cast<int>(kHandshakeSize - Entry.Received),
+                                                           0));
                 if (Received <= 0) {
-                    if (Received == 0 || WSAGetLastError() != WSAEWOULDBLOCK) { Entry.Socket.Reset(); }
+                    if (Received == 0 || !IsWouldBlock(LastSocketError())) { Entry.Socket.Reset(); }
                     continue;
                 }
                 Entry.Received += static_cast<std::size_t>(Received);

@@ -33,6 +33,14 @@ namespace Tori {
         std::chrono::steady_clock::time_point LastUnchoked;  // Epoch if never
     };
 
+    /// @brief Choker::Settings. Declared outside the class because GCC can't use a nested struct's default member
+    /// initializers in a default argument of the class that encloses it.
+    struct ChokerSettings {
+        int Slots                                              = 4;
+        std::chrono::steady_clock::duration OptimisticInterval = std::chrono::seconds(30);
+        std::chrono::steady_clock::duration NewPeerWindow      = std::chrono::seconds(60);
+    };
+
     /// @brief Decides who gets upload slots: tit-for-tat plus one optimistic unchoke (BEP 3).
     ///
     /// While downloading, the regular slots go to the interested peers that upload to us fastest, skipping snubbed
@@ -41,13 +49,8 @@ namespace Tori {
     /// the rest, with recently connected peers three times as likely to be picked so they can prove themselves.
     class Choker {
     public:
-        using Clock = std::chrono::steady_clock;
-
-        struct Settings {
-            int Slots                          = 4;
-            Clock::duration OptimisticInterval = std::chrono::seconds(30);
-            Clock::duration NewPeerWindow      = std::chrono::seconds(60);
-        };
+        using Clock    = std::chrono::steady_clock;
+        using Settings = ChokerSettings;
 
         explicit Choker(Settings Config = {}, std::uint32_t Seed = std::random_device {}());
 

@@ -70,13 +70,22 @@ namespace Tori {
         [[nodiscard]] std::int64_t TotalSize() const { return _TotalSize; }
 
     private:
+#if defined(_WIN32)
+        using NativeFile                        = void*;  // HANDLE
+        static constexpr NativeFile kClosedFile = nullptr;
+#else
+        using NativeFile                        = int;  // File descriptor
+        static constexpr NativeFile kClosedFile = -1;
+#endif
+
         struct Handle {
-            void* Native          = nullptr;  // HANDLE, or nullptr while closed
+            NativeFile Native     = kClosedFile;
             bool Writable         = false;
             std::uint64_t LastUse = 0;
         };
 
-        void* Acquire(int Index, bool ForWrite);
+        /// Returns kClosedFile when reading a file that doesn't exist yet.
+        NativeFile Acquire(int Index, bool ForWrite);
         void Close(int Index);
         void EvictLeastRecentlyUsed();
         void CheckRange(std::int64_t Offset, std::size_t Length) const;

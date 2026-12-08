@@ -14,54 +14,40 @@
 
 #pragma once
 
-#include <memory>
-#include <mutex>
-#include <optional>
+#include <chrono>
+#include <cstddef>
+#include <stdexcept>
+#include <stop_token>
 #include <string>
-#include <windows.h>
-#include <winhttp.h>
+#include <utility>
+#include <vector>
 
 namespace Tori::Http {
-    struct HandleCloser {
-        void operator()(void* H) const noexcept {
-            if (H) WinHttpCloseHandle(H);
-        }
+    /// @brief A request that failed: what() is a short reason such as "timed out" or "could not resolve host", or
+    /// "cancelled" when the stop token was triggered.
+    class HttpError : public std::runtime_error {
+    public:
+        using std::runtime_error::runtime_error;
     };
 
-    using Handle = std::unique_ptr<void, HandleCloser>;
+    struct Request {
+        /// @brief An http:// or https:// URL whose query is already percent-encoded; it is sent as is.
+        std::string Url;
+        std::string UserAgent = "Tori";
+        /// @brief Extra request headers, as name and value.
+        std::vector<std::pair<std::string, std::string>> Headers;
+        /// @brief How long resolving, connecting, sending, or waiting for more of the response may take.
+        std::chrono::milliseconds Timeout = std::chrono::seconds(20);
+        std::size_t MaxResponseSize       = 2 * 1024 * 1024;
+    };
 
-    struct HttpResponse {
-        DWORD Status {0};
+    struct Response {
+        int Status = 0;
         std::string Body;
     };
 
-    /// The request handle, closable from another thread: closing it makes a WinHTTP call blocked on it return,
-    /// which is how a stop request cuts a slow connection short.
-    class CancellableRequest {
-    public:
-        explicit CancellableRequest(const HINTERNET Request) : _Request(Request) {}
-        ~CancellableRequest() { Close(); }
-
-        CancellableRequest(const CancellableRequest&)            = delete;
-        CancellableRequest& operator=(const CancellableRequest&) = delete;
-
-        [[nodiscard]] HINTERNET Get() const { return _Request; }
-
-        void Close() {
-            std::scoped_lock Lock(_Mutex);
-            if (_Request) { WinHttpCloseHandle(std::exchange(_Request, nullptr)); }
-        }
-
-    private:
-        std::mutex _Mutex;
-        HINTERNET _Request;
-    };
-
-    /// GETs https://Host/Path. On failure returns nothing, with the WinHTTP error code in Error.
-    std::optional<HttpResponse> HttpsGet(const std::stop_token& Stop,
-                                         std::wstring_view Host,
-                                         const std::wstring& Path,
-                                         const wchar_t* UserAgent,
-                                         const size_t MaxResponseSize,
-                                         DWORD& Error);
+    /// @brief GETs Request.Url, following redirects (but never from https to http) and verifying TLS
+    /// certificates against the system's trust store. Blocks until the response is complete or Stop is
+    /// requested, which cuts a slow connection short. Throws HttpError.
+    Response Get(const Request& Request, const std::stop_token& Stop);
 }  // namespace Tori::Http

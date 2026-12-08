@@ -22,7 +22,7 @@
 namespace Tori {
     using Sha1Digest = std::array<std::uint8_t, 20>;
 
-    /// @brief Incremental SHA-1 backed by Windows CNG. Reusable: Finish() resets it for the next message.
+    /// @brief Incremental SHA-1 backed by Windows CNG, or OpenSSL's libcrypto elsewhere. Reusable: Finish() resets it for the next message.
     class Sha1 {
     public:
         Sha1();
@@ -41,6 +41,6 @@ namespace Tori {
         static Sha1Digest Hash(std::string_view Data);
 
     private:
-        void* _Handle = nullptr;  // BCRYPT_HASH_HANDLE
+        void* _Handle = nullptr;  // BCRYPT_HASH_HANDLE, or EVP_MD_CTX*
     };
 }  // namespace Tori

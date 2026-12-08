@@ -14,8 +14,6 @@
 
 #include "Peer/PeerConnection.hpp"
 
-#include "Core/Win32.hpp"
-
 #include <algorithm>
 #include <climits>
 
@@ -24,24 +22,23 @@ namespace Tori {
         constexpr std::size_t kReadChunk = 64 * 1024;
         constexpr int kMaxReadsPerPoll   = 8;  // So one fast peer can't starve the others in a loop pass
 
-        void Configure(const SOCKET Socket) {
-            u_long NonBlocking = 1;
-            ioctlsocket(Socket, FIONBIO, &NonBlocking);
-            BOOL NoDelay = TRUE;
+        void Configure(const SocketHandle Socket) {
+            SetNonBlocking(Socket);
+            int NoDelay = 1;
             setsockopt(Socket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&NoDelay), sizeof(NoDelay));
         }
     }  // namespace
 
     std::unique_ptr<PeerConnection> PeerConnection::Connect(const Endpoint& Remote) {
-        EnsureWinsock();
+        EnsureSockets();
         UniqueSocket Socket(socket(Remote.IsV6 ? AF_INET6 : AF_INET, SOCK_STREAM, IPPROTO_TCP));
         if (!Socket) { return nullptr; }
         Configure(Socket.Get());
 
         sockaddr_storage Address {};
-        const int Length = ToSockaddr(Remote, Address);
-        if (connect(Socket.Get(), reinterpret_cast<const sockaddr*>(&Address), Length) == SOCKET_ERROR &&
-            WSAGetLastError() != WSAEWOULDBLOCK) {
+        const SockLen Length = ToSockaddr(Remote, Address);
+        if (connect(Socket.Get(), reinterpret_cast<const sockaddr*>(&Address), Length) != 0 &&
+            !IsWouldBlock(LastSocketError())) {
             return nullptr;
         }
         return std::unique_ptr<PeerConnection>(new PeerConnection(std::move(Socket), Remote, false));
@@ -92,11 +89,11 @@ namespace Tori {
 
     bool PeerConnection::Read() {
         for (int Attempt = 0; Attempt < kMaxReadsPerPoll; ++Attempt) {
-            const int Received =
-              recv(_Socket.Get(), reinterpret_cast<char*>(_ReadBuffer.data()), static_cast<int>(_ReadBuffer.size()), 0);
+            const auto Received = static_cast<int>(
+              recv(_Socket.Get(), reinterpret_cast<char*>(_ReadBuffer.data()), static_cast<int>(_ReadBuffer.size()), 0));
             if (Received == 0) { return Fail("closed by peer"); }
-            if (Received == SOCKET_ERROR) {
-                if (WSAGetLastError() == WSAEWOULDBLOCK) { return true; }
+            if (Received < 0) {
+                if (IsWouldBlock(LastSocketError())) { return true; }
                 return FailWithSocketError();
             }
 
@@ -122,9 +119,10 @@ namespace Tori {
     bool PeerConnection::Flush() {
         while (_OutStart < _Out.size()) {
             const int Chunk = static_cast<int>(std::min<std::size_t>(_Out.size() - _OutStart, INT_MAX));
-            const int Sent  = send(_Socket.Get(), reinterpret_cast<const char*>(_Out.data() + _OutStart), Chunk, 0);
-            if (Sent == SOCKET_ERROR) {
-                if (WSAGetLastError() == WSAEWOULDBLOCK) { return true; }
+            const auto Sent = static_cast<int>(
+              send(_Socket.Get(), reinterpret_cast<const char*>(_Out.data() + _OutStart), Chunk, kSendFlags));
+            if (Sent < 0) {
+                if (IsWouldBlock(LastSocketError())) { return true; }
                 return FailWithSocketError();
             }
             _OutStart += static_cast<std::size_t>(Sent);
@@ -140,10 +138,10 @@ namespace Tori {
     }
 
     bool PeerConnection::FailWithSocketError() {
-        int Error       = 0;
-        int ErrorLength = sizeof(Error);
+        int Error           = 0;
+        SockLen ErrorLength = sizeof(Error);
         getsockopt(_Socket.Get(), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&Error), &ErrorLength);
-        if (Error == 0) { Error = WSAGetLastError(); }
-        return Fail(Error ? Win32ErrorMessage(static_cast<unsigned long>(Error)) : "connection failed");
+        if (Error == 0) { Error = LastSocketError(); }
+        return Fail(Error ? SocketErrorMessage(Error) : "connection failed");
     }
 }  // namespace Tori

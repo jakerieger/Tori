@@ -20,34 +20,20 @@
 #include "UI/Details.hpp"
 #include "UI/Menus.hpp"
 #include "UI/StatusBar.hpp"
+#include "UI/Platform.hpp"
 #include "UI/TorrentList.hpp"
-
-#include "Resource.h"
 
 namespace Tori::UI {
     using namespace XenUI;
 
     namespace {
-        const SvgIcon& Logo() {
-            static const SvgIcon Parsed = SvgIcon::FromResource(IDR_LOGO);
-            return Parsed;
-        }
-
-        bool IsTorrentFile(const std::filesystem::path& File) {
-            std::wstring Extension = File.extension().wstring();
-            for (wchar_t& Character : Extension) {
-                Character = static_cast<wchar_t>(towlower(Character));
-            }
-            return Extension == L".torrent";
-        }
-
-        /// What a drop from Explorer or a browser would add, as command-line style arguments.
-        std::vector<std::wstring> DroppedArguments(const DragData& Data) {
-            std::vector<std::wstring> Arguments;
+        /// What a drop from a file manager or a browser would add, as command-line style arguments.
+        std::vector<std::string> DroppedArguments(const DragData& Data) {
+            std::vector<std::string> Arguments;
             for (const std::filesystem::path& File : Data.Files) {
-                if (IsTorrentFile(File)) { Arguments.push_back(File.wstring()); }
+                if (IsTorrentFile(File)) { Arguments.push_back(PathToUtf8(File)); }
             }
-            if (Data.Text && Data.Text->starts_with("magnet:")) { Arguments.push_back(Utf8ToWide(*Data.Text)); }
+            if (Data.Text && Data.Text->starts_with("magnet:")) { Arguments.push_back(*Data.Text); }
             return Arguments;
         }
     }  // namespace
@@ -55,7 +41,7 @@ namespace Tori::UI {
     Node Root::Build(BuildContext& Context) const {
         State->Overlay = OverlayController::Of(Context);
         State->Popup   = PopupStyle::Capture(Context);
-        // Files opened at startup (double-clicked in Explorer) can arrive before there was an overlay to show
+        // Files opened at startup (double-clicked in a file manager) can arrive before there was an overlay to show
         // their Add dialog in
         if (!State->PendingAdds.empty() && !State->ActiveDialog.IsShown()) {
             App::Post([State = State] { ShowNextAddDialog(*State); });
@@ -84,7 +70,7 @@ namespace Tori::UI {
                     {
                       TitleBar {
                         .Title = "Tori",
-                        .Logo  = Logo(),
+                        .Logo  = Platform::Logo(),
                         .Menus = MainMenus(State),
                       },
                       Expanded {

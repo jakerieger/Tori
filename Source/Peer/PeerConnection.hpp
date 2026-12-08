@@ -28,7 +28,7 @@
 namespace Tori {
     /// @brief One peer's TCP connection: non-blocking connect, handshake, message framing and send buffering.
     ///
-    /// It knows nothing about the torrent; the owner drives it from a WSAPoll loop by passing PollEvents() in and
+    /// It knows nothing about the torrent; the owner drives it from a poll loop by passing PollEvents() in and
     /// the returned events to OnPoll(), then draining NextMessage().
     class PeerConnection {
     public:
@@ -42,7 +42,7 @@ namespace Tori {
         PeerConnection(const PeerConnection&)            = delete;
         PeerConnection& operator=(const PeerConnection&) = delete;
 
-        [[nodiscard]] SOCKET Socket() const { return _Socket.Get(); }
+        [[nodiscard]] SocketHandle Socket() const { return _Socket.Get(); }
         [[nodiscard]] const Endpoint& Remote() const { return _Remote; }
         [[nodiscard]] bool IsConnected() const { return _Connected; }
 
@@ -51,7 +51,7 @@ namespace Tori {
 
         [[nodiscard]] short PollEvents() const;
 
-        /// @brief Handles WSAPoll results: completes the connect, reads, and flushes. Returns false once the
+        /// @brief Handles poll results: completes the connect, reads, and flushes. Returns false once the
         /// connection has failed or closed; Error() then says why.
         bool OnPoll(short Events);
 

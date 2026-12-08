@@ -14,9 +14,12 @@
 
 #include "Core/Utf8.hpp"
 
-#include <windows.h>
+#if defined(_WIN32)
+    #include <windows.h>
+#endif
 
 namespace Tori {
+#if defined(_WIN32)
     std::wstring Utf8ToWide(const std::string_view Text) {
         if (Text.empty()) { return {}; }
         const int Length = MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int>(Text.size()), nullptr, 0);
@@ -48,4 +51,13 @@ namespace Tori {
     std::string PathToUtf8(const std::filesystem::path& Path) {
         return WideToUtf8(Path.native());
     }
+#else
+    std::filesystem::path PathFromUtf8(const std::string_view Text) {
+        return std::filesystem::path(std::string(Text));
+    }
+
+    std::string PathToUtf8(const std::filesystem::path& Path) {
+        return Path.native();
+    }
+#endif
 }  // namespace Tori

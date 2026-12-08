@@ -14,8 +14,12 @@
 
 #include "Core/Sha1.hpp"
 
-#include <windows.h>
-#include <bcrypt.h>
+#if defined(_WIN32)
+    #include <windows.h>
+    #include <bcrypt.h>
+#else
+    #include <openssl/evp.h>
+#endif
 
 #include <algorithm>
 #include <format>
@@ -24,6 +28,7 @@
 #include <utility>
 
 namespace Tori {
+#if defined(_WIN32)
     namespace {
         void Check(const NTSTATUS Status, const char* What) {
             if (!BCRYPT_SUCCESS(Status)) {
@@ -83,4 +88,54 @@ namespace Tori {
         Hasher.Update(Data);
         return Hasher.Finish();
     }
+#else
+    namespace {
+        EVP_MD_CTX* Context(void* Handle) {
+            return static_cast<EVP_MD_CTX*>(Handle);
+        }
+
+        void Check(const int Result, const char* What) {
+            if (Result != 1) { throw std::runtime_error(std::format("{} failed", What)); }
+        }
+    }  // namespace
+
+    Sha1::Sha1() {
+        EVP_MD_CTX* Handle = EVP_MD_CTX_new();
+        if (!Handle) { throw std::runtime_error("EVP_MD_CTX_new failed"); }
+        if (EVP_DigestInit_ex(Handle, EVP_sha1(), nullptr) != 1) {
+            EVP_MD_CTX_free(Handle);
+            throw std::runtime_error("EVP_DigestInit_ex(SHA1) failed");
+        }
+        _Handle = Handle;
+    }
+
+    Sha1::~Sha1() {
+        if (_Handle) { EVP_MD_CTX_free(Context(_Handle)); }
+    }
+
+    Sha1::Sha1(Sha1&& Other) noexcept : _Handle(std::exchange(Other._Handle, nullptr)) {}
+
+    Sha1& Sha1::operator=(Sha1&& Other) noexcept {
+        std::swap(_Handle, Other._Handle);
+        return *this;
+    }
+
+    void Sha1::Update(const void* Data, const std::size_t Size) {
+        Check(EVP_DigestUpdate(Context(_Handle), Data, Size), "EVP_DigestUpdate");
+    }
+
+    Sha1Digest Sha1::Finish() {
+        Sha1Digest Digest {};
+        Check(EVP_DigestFinal_ex(Context(_Handle), Digest.data(), nullptr), "EVP_DigestFinal_ex");
+        // Ready for the next message, as CNG's reusable hashes are
+        Check(EVP_DigestInit_ex(Context(_Handle), EVP_sha1(), nullptr), "EVP_DigestInit_ex(SHA1)");
+        return Digest;
+    }
+
+    Sha1Digest Sha1::Hash(const std::string_view Data) {
+        Sha1 Hasher;
+        Hasher.Update(Data);
+        return Hasher.Finish();
+    }
+#endif
 }  // namespace Tori

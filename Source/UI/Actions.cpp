@@ -14,15 +14,13 @@
 
 #include "UI/Actions.hpp"
 
+#include "Core/Encoding.hpp"
 #include "Core/Utf8.hpp"
 #include "Engine/Session.hpp"
 #include "Meta/MagnetUri.hpp"
 #include "Meta/Metainfo.hpp"
 #include "UI/Dialogs.hpp"
-
-#include <windows.h>
-#include <shellapi.h>
-#include <shlobj.h>
+#include "UI/Platform.hpp"
 
 #include <format>
 
@@ -30,10 +28,6 @@ namespace Tori::UI {
     using namespace XenUI;
 
     namespace {
-        HWND OwnerWindow(const ToriState& State) {
-            return State.MainWindow ? static_cast<HWND>(State.MainWindow->GetNativeHandle()) : nullptr;
-        }
-
         /// Menu actions that open dialogs or message boxes run after the menu has closed.
         std::function<void()> Deferred(std::function<void()> Action) {
             return [Action = std::move(Action)] { App::Post(Action); };
@@ -41,15 +35,7 @@ namespace Tori::UI {
     }  // namespace
 
     std::filesystem::path DefaultDownloadFolder() {
-        PWSTR Folder = nullptr;
-        std::filesystem::path Result;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &Folder))) { Result = Folder; }
-        CoTaskMemFree(Folder);
-        if (Result.empty()) {
-            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &Folder))) { Result = Folder; }
-            CoTaskMemFree(Folder);
-        }
-        return Result;
+        return Platform::DownloadsFolder();
     }
 
     std::filesystem::path SuggestedDestination(const ToriState& State) {
@@ -61,7 +47,7 @@ namespace Tori::UI {
     }
 
     void ShowError(const ToriState& State, const std::string_view Message) {
-        MessageBoxW(OwnerWindow(State), Utf8ToWide(Message).c_str(), L"Tori", MB_OK | MB_ICONERROR);
+        Platform::ShowErrorBox(State.MainWindow, Message);
     }
 
     void Confirm(ToriState& State,
@@ -127,14 +113,26 @@ namespace Tori::UI {
         if (!Errors.empty()) { ShowError(State, "Some links could not be added:\n\n" + Errors); }
     }
 
-    void HandleArguments(ToriState& State, const std::vector<std::wstring>& Arguments) {
+    bool IsTorrentFile(const std::filesystem::path& File) {
+        std::string Extension = PathToUtf8(File.extension());
+        for (char& Character : Extension) {
+            if (Character >= 'A' && Character <= 'Z') { Character = static_cast<char>(Character - 'A' + 'a'); }
+        }
+        return Extension == ".torrent";
+    }
+
+    void HandleArguments(ToriState& State, const std::vector<std::string>& Arguments) {
         std::vector<std::filesystem::path> Files;
         std::vector<std::string> Links;
-        for (const std::wstring& Argument : Arguments) {
-            if (Argument.starts_with(L"magnet:")) {
-                Links.push_back(WideToUtf8(Argument));
-            } else if (std::filesystem::path(Argument).extension() == L".torrent") {
-                Files.emplace_back(Argument);
+        for (const std::string& Argument : Arguments) {
+            if (Argument.starts_with("magnet:")) {
+                Links.push_back(Argument);
+            } else if (const std::filesystem::path File = PathFromUtf8(Argument); IsTorrentFile(File)) {
+                Files.push_back(File);
+            } else if (Argument.starts_with("file://")) {
+                // Desktops that pass URLs (%U in a .desktop file) send local files this way
+                const std::optional<std::string> Local = PercentDecode(std::string_view(Argument).substr(7));
+                if (Local && IsTorrentFile(PathFromUtf8(*Local))) { Files.push_back(PathFromUtf8(*Local)); }
             }
         }
         if (!Links.empty()) { AddMagnetLinks(State, Links); }
@@ -179,10 +177,9 @@ namespace Tori::UI {
         std::error_code Ec;
         if (std::filesystem::exists(Content, Ec)) {
             // Select the torrent's file or folder in its parent, as "Show in folder" does elsewhere
-            const std::wstring Arguments = L"/select,\"" + Content.wstring() + L"\"";
-            ShellExecuteW(OwnerWindow(State), L"open", L"explorer.exe", Arguments.c_str(), nullptr, SW_SHOWNORMAL);
+            Shell::Reveal(Content);
         } else {
-            ShellExecuteW(OwnerWindow(State), L"open", Destination.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            Shell::Open(PathToUtf8(Destination));
         }
     }
 

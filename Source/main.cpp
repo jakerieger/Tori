@@ -12,22 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "Core/Utf8.hpp"
 #include "Engine/Session.hpp"
 #include "UI/Actions.hpp"
 #include "UI/CrashLog.hpp"
 #include "UI/Dialogs.hpp"
 #include "UI/Instance.hpp"
 #include "UI/Model.hpp"
+#include "UI/Platform.hpp"
 #include "UI/Root.hpp"
 
-#include "Resource.h"
-
 #include <XenUI/XenUI.hpp>
-
-#include <windows.h>
-#include <shellapi.h>
-#include <shlobj.h>
 
 #include <filesystem>
 #include <string>
@@ -42,29 +36,6 @@ namespace {
         Theme Result;
         Result.Accent  = Color::FromHex(0x45d1d6);
         Result.Success = Color::FromHex(0xabd645);
-        return Result;
-    }
-
-    /// .torrent paths and magnet links, e.g. from double-clicking a .torrent in Explorer or a browser opening a
-    /// magnet: link once Tori is registered for them.
-    std::vector<std::wstring> CommandLineArguments() {
-        int Count         = 0;
-        LPWSTR* Arguments = CommandLineToArgvW(GetCommandLineW(), &Count);
-        std::vector<std::wstring> Result(Arguments + 1, Arguments + Count);
-        LocalFree(Arguments);
-        return Result;
-    }
-
-    /// %LOCALAPPDATA%\Tori: resume data names paths on this machine, so it shouldn't roam with the profile.
-    /// TORI_STATE_FOLDER overrides it, so a test copy doesn't touch the real torrents.
-    std::filesystem::path StateFolder() {
-        if (const wchar_t* Override = _wgetenv(L"TORI_STATE_FOLDER"); Override && *Override) { return Override; }
-        PWSTR Folder = nullptr;
-        std::filesystem::path Result;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &Folder))) {
-            Result = std::filesystem::path(Folder) / L"Tori";
-        }
-        CoTaskMemFree(Folder);
         return Result;
     }
 
@@ -96,9 +67,11 @@ namespace {
     }
 }  // namespace
 
-int main() {
-    const std::vector<std::wstring> Arguments = CommandLineArguments();
-    InstallCrashLog(StateFolder() / L"crash.log");
+int main(int Count, char** Values) {
+    const std::vector<std::string> Arguments = Platform::CommandLineArguments(Count, Values);
+    const std::filesystem::path Folder       = Platform::StateFolder();
+    if (!Folder.empty()) { InstallCrashLog(Folder / "crash.log"); }
+    Platform::Initialize();
 
     // A second launch passes its arguments to the copy already running, which also comes to the front
     InstanceChannel Instance;
@@ -106,15 +79,14 @@ int main() {
 
     try {
         App Tori;
-        const std::filesystem::path Folder = StateFolder();
         // Restores the torrents saved last time, and saves them again as it's destroyed after Run returns
         Session Engine({.StateFolder = Folder});
 
         Window MainWindow({.Title          = "Tori",
                            .ClientSize     = {820.f, 620.0f},
                            .Background     = Theme::Dark().Background,
-                           .CustomTitleBar = true,
-                           .Icon           = IDI_TORI});
+                           .CustomTitleBar = true});
+        Platform::ApplyWindowIcon(MainWindow);
         MainWindow.SetOnClosed([&Tori] { Tori.Quit(); });
 
         ToriState State {
@@ -133,11 +105,14 @@ int main() {
             SyncDetails(State);
         });
 
+        // Logging out or Ctrl+C in a terminal closes the window, so everything is saved as on any other exit
+        const Platform::QuitSignals Quit([&State] { App::Post([&State] { State.MainWindow->Close(); }); });
+
         MainWindow.SetShortcuts(MainShortcuts(State));
         MainWindow.SetContent(BuildTori(&State));
         MainWindow.Show();
 
-        Instance.Listen([&State](std::vector<std::wstring> Received) {
+        Instance.Listen([&State](std::vector<std::string> Received) {
             App::Post([&State, Received = std::move(Received)] {
                 State.MainWindow->Activate();
                 HandleArguments(State, Received);
@@ -157,7 +132,7 @@ int main() {
                        });
         return Result;
     } catch (const std::exception& Ex) {
-        MessageBoxW(nullptr, Utf8ToWide(Ex.what()).c_str(), L"Tori", MB_OK | MB_ICONERROR);
+        Platform::ShowErrorBox(nullptr, Ex.what());
         return 1;
     }
 }

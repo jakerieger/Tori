@@ -15,7 +15,7 @@ if (Test-Path -Path $ReleaseDestination)
 New-Item -Path $ReleaseDestination -ItemType Directory
 
 $InnoSpecPath = "$ReleaseDestination\Spec.iss"
-$ReleaseFilename = "Tori-$Version-amd64"
+$ReleaseFilename = "Tori-$Version-Windows-amd64"
 $InnoSpec = @"
 [Setup]
 AppName=Tori

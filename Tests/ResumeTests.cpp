@@ -1,6 +1,6 @@
 #include "Core/Error.hpp"
 #include "Core/FileIO.hpp"
-#include "Core/Win32.hpp"
+#include "Core/System.hpp"
 #include "Engine/ResumeData.hpp"
 #include "Engine/Session.hpp"
 #include "Meta/MagnetUri.hpp"
@@ -10,7 +10,13 @@
 
 #include <doctest/doctest.h>
 
-#include <windows.h>
+#if defined(_WIN32)
+    #include <windows.h>
+#else
+    #include <fcntl.h>
+    #include <sys/stat.h>
+    #include <unistd.h>
+#endif
 
 #include <thread>
 
@@ -48,7 +54,8 @@ namespace {
     }
 
     /// Flips one byte of a file. With KeepTime the last-write time is put back, so only a full check notices.
-    void CorruptByte(const std::filesystem::path& File, const bool KeepTime, const LONG Offset = 0) {
+    void CorruptByte(const std::filesystem::path& File, const bool KeepTime, const long Offset = 0) {
+#if defined(_WIN32)
         HANDLE Handle = CreateFileW(LongPath(File).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         REQUIRE(Handle != INVALID_HANDLE_VALUE);
         FILETIME Written {};
@@ -63,6 +70,22 @@ namespace {
         REQUIRE(WriteFile(Handle, &Byte, 1, &Done, nullptr));
         if (KeepTime) { SetFileTime(Handle, nullptr, nullptr, &Written); }
         CloseHandle(Handle);
+#else
+        const int Handle = open(File.c_str(), O_RDWR);
+        REQUIRE(Handle >= 0);
+        struct stat Before {};
+        REQUIRE(fstat(Handle, &Before) == 0);
+
+        std::uint8_t Byte = 0;
+        REQUIRE(pread(Handle, &Byte, 1, Offset) == 1);
+        Byte ^= 0xFF;
+        REQUIRE(pwrite(Handle, &Byte, 1, Offset) == 1);
+        if (KeepTime) {
+            const timespec Times[2] = {Before.st_atim, Before.st_mtim};
+            futimens(Handle, Times);
+        }
+        close(Handle);
+#endif
     }
 }  // namespace
 

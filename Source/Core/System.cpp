@@ -12,21 +12,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "Core/Win32.hpp"
+#include "Core/System.hpp"
 
-#include "Core/Utf8.hpp"
+#if defined(_WIN32)
+    #include "Core/Utf8.hpp"
 
-#include <windows.h>
+    #include <windows.h>
+#else
+    #include <cerrno>
+    #include <cstring>
+#endif
 
 #include <format>
 
 namespace Tori {
-    std::string Win32ErrorMessage(const unsigned long Code) {
+#if defined(_WIN32)
+    std::string SystemErrorMessage(const int Code) {
         wchar_t* Buffer = nullptr;
         const DWORD Length =
           FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
                          nullptr,
-                         Code,
+                         static_cast<DWORD>(Code),
                          0,
                          reinterpret_cast<LPWSTR>(&Buffer),
                          0,
@@ -42,8 +48,12 @@ namespace Tori {
         return Message;
     }
 
-    std::wstring LongPath(const std::filesystem::path& Path) {
-        if (Path.native().starts_with(L"\\\\?\\")) { return Path.native(); }
+    int LastSystemError() {
+        return static_cast<int>(GetLastError());
+    }
+
+    std::filesystem::path LongPath(const std::filesystem::path& Path) {
+        if (Path.native().starts_with(L"\\\\?\\")) { return Path; }
 
         // The \\?\ form disables all normalization, so it must already be absolute with backslashes only
         std::filesystem::path Normal = std::filesystem::absolute(Path).lexically_normal();
@@ -53,4 +63,25 @@ namespace Tori {
         if (Native.starts_with(L"\\\\")) { return L"\\\\?\\UNC\\" + Native.substr(2); }
         return L"\\\\?\\" + Native;
     }
+#else
+    std::string SystemErrorMessage(const int Code) {
+        // strerror_r's GNU variant may return a static string instead of filling the buffer
+        char Buffer[256] {};
+    #if defined(__GLIBC__) && defined(_GNU_SOURCE)
+        const char* Text = strerror_r(Code, Buffer, sizeof(Buffer));
+    #else
+        const char* Text = strerror_r(Code, Buffer, sizeof(Buffer)) == 0 ? Buffer : nullptr;
+    #endif
+        if (!Text || !*Text) { return std::format("error {}", Code); }
+        return Text;
+    }
+
+    int LastSystemError() {
+        return errno;
+    }
+
+    std::filesystem::path LongPath(const std::filesystem::path& Path) {
+        return Path;
+    }
+#endif
 }  // namespace Tori

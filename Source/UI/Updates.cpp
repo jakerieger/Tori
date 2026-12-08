@@ -13,14 +13,13 @@
 // limitations under the License.
 
 #include "UI/Updates.hpp"
-#include "Core/Utf8.hpp"
+
 #include "Net/Http.hpp"
 
 #include <array>
 #include <charconv>
+#include <format>
 #include <memory>
-
-#include <shellapi.h>
 
 namespace Tori::UI {
     using namespace XenUI;
@@ -70,12 +69,6 @@ namespace Tori::UI {
             return std::string {Json.substr(Pos + 1, End - Pos - 1)};
         }
 
-        bool OpenUrl(const std::string& Url) {
-            HINSTANCE Result =
-              ShellExecuteW(nullptr, L"open", Utf8ToWide(Url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            return reinterpret_cast<INT_PTR>(Result) > 32;
-        }
-
         void ShowResult(ToriState& State, const UpdateInfo& Result) {
             State.CheckingForUpdates = false;
             if (!State.Overlay || State.ActiveDialog.IsShown()) { return; }
@@ -102,7 +95,7 @@ namespace Tori::UI {
 
             const auto Close          = [Target = &State] { Target->ActiveDialog.Reset(); };
             const auto DownloadLatest = [Target = &State, Url = DownloadUrl] {
-                OpenUrl(Url);
+                Shell::Open(Url);
                 Target->ActiveDialog.Reset();
             };
 
@@ -141,13 +134,23 @@ namespace Tori::UI {
             return Result;
         }
 
-        const std::wstring Path =
-          L"/repos/" + Utf8ToWide(kRepoOwner) + L"/" + Utf8ToWide(kRepoName) + L"/releases/latest";
-        DWORD Error = 0;
-        const auto Response =
-          Http::HttpsGet(Stop, L"api.github.com", Path, L"ToriUpdateChecker/1.0", kMaxResponseSize, Error);
-        if (!Response) {
-            Result.Notes = "Network error while contacting GitHub (WinHTTP error " + std::to_string(Error) + ").";
+        std::optional<Http::Response> Response;
+        try {
+            Response = Http::Get(
+              {
+                .Url       = std::format("https://api.github.com/repos/{}/{}/releases/latest", kRepoOwner, kRepoName),
+                .UserAgent = "ToriUpdateChecker/1.0",
+                .Headers =
+                  {
+                    {"Accept", "application/vnd.github+json"},
+                    {"X-GitHub-Api-Version", "2022-11-28"},
+                  },
+                .Timeout         = std::chrono::seconds(10),
+                .MaxResponseSize = kMaxResponseSize,
+              },
+              Stop);
+        } catch (const Http::HttpError& Ex) {
+            Result.Notes = std::format("Network error while contacting GitHub ({}).", Ex.what());
             return Result;
         }
 

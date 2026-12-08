@@ -17,10 +17,14 @@
 #include "Core/Bencode.hpp"
 #include "Core/ByteIO.hpp"
 #include "Core/Error.hpp"
+#include "Core/System.hpp"
 #include "Core/Utf8.hpp"
-#include "Core/Win32.hpp"
 
-#include <windows.h>
+#if defined(_WIN32)
+    #include <windows.h>
+#else
+    #include <sys/stat.h>
+#endif
 
 #include <cstring>
 
@@ -51,6 +55,7 @@ namespace Tori {
         std::vector<FileStamp> Stamps(Files.size());
         for (std::size_t I = 0; I < Files.size(); ++I) {
             if (Files[I].IsPadding) { continue; }
+#if defined(_WIN32)
             WIN32_FILE_ATTRIBUTE_DATA Attributes {};
             if (!GetFileAttributesExW(LongPath(Destination / Files[I].Path).c_str(),
                                       GetFileExInfoStandard,
@@ -63,6 +68,14 @@ namespace Tori {
             Stamps[I].Modified =
               static_cast<std::int64_t>((static_cast<std::uint64_t>(Attributes.ftLastWriteTime.dwHighDateTime) << 32) |
                                         Attributes.ftLastWriteTime.dwLowDateTime);
+#else
+            struct stat Info {};
+            if (stat((Destination / Files[I].Path).c_str(), &Info) != 0 || !S_ISREG(Info.st_mode)) { continue; }
+            Stamps[I].Size = static_cast<std::int64_t>(Info.st_size);
+            // Nanoseconds since the epoch; only ever compared with stamps taken the same way
+            Stamps[I].Modified =
+              static_cast<std::int64_t>(Info.st_mtim.tv_sec) * 1'000'000'000 + static_cast<std::int64_t>(Info.st_mtim.tv_nsec);
+#endif
         }
         return Stamps;
     }

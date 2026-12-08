@@ -656,7 +656,7 @@ namespace Tori::UI {
           State.Popup,
           Dialog {
             .Title     = "About Tori",
-            .Content   = Text {.Content = std::format("Tori v{}\nA BitTorrent client for Windows, built on XenUI.\n\n"
+            .Content   = Text {.Content = std::format("Tori v{}\nA BitTorrent client for Windows and Linux, built on XenUI.\n\n"
                                                       "Supports .torrent files, magnet links, the DHT, HTTP and "
                                                       "UDP trackers, and creating torrents.",
                                                     kToriVersion)},

@@ -14,16 +14,26 @@
 
 #include "Core/FileIO.hpp"
 
+#include "Core/System.hpp"
 #include "Core/Utf8.hpp"
-#include "Core/Win32.hpp"
 
-#include <windows.h>
+#if defined(_WIN32)
+    #include <windows.h>
+#else
+    #include <fcntl.h>
+    #include <sys/stat.h>
+    #include <unistd.h>
+
+    #include <cerrno>
+    #include <cstdio>
+#endif
 
 #include <algorithm>
 #include <format>
 #include <stdexcept>
 
 namespace Tori {
+#if defined(_WIN32)
     namespace {
         struct FileHandle {
             HANDLE Native = INVALID_HANDLE_VALUE;
@@ -60,11 +70,11 @@ namespace Tori {
     }
 
     void WriteFileAtomically(const std::filesystem::path& File, const std::string_view Contents) {
-        const std::wstring Target    = LongPath(File);
+        const std::wstring Target    = LongPath(File).native();
         const std::wstring Temporary = Target + L".tmp";
         const auto Fail              = [&](const std::string_view What) {
             throw std::runtime_error(
-              std::format("could not {} {}: {}", What, PathToUtf8(File), Win32ErrorMessage(GetLastError())));
+              std::format("could not {} {}: {}", What, PathToUtf8(File), SystemErrorMessage(LastSystemError())));
         };
 
         {
@@ -90,4 +100,77 @@ namespace Tori {
             Fail("replace");
         }
     }
+#else
+    namespace {
+        struct FileHandle {
+            int Native = -1;
+            ~FileHandle() {
+                if (Native >= 0) { close(Native); }
+            }
+        };
+    }  // namespace
+
+    std::optional<std::string> ReadWholeFile(const std::filesystem::path& File, const std::int64_t MaxSize) {
+        FileHandle Handle {open(File.c_str(), O_RDONLY | O_CLOEXEC)};
+        if (Handle.Native < 0) { return std::nullopt; }
+
+        struct stat Info {};
+        if (fstat(Handle.Native, &Info) != 0 || !S_ISREG(Info.st_mode) || Info.st_size > MaxSize) {
+            return std::nullopt;
+        }
+
+        std::string Data(static_cast<std::size_t>(Info.st_size), '\0');
+        std::size_t Done = 0;
+        while (Done < Data.size()) {
+            const ssize_t Read = read(Handle.Native, Data.data() + Done, Data.size() - Done);
+            if (Read < 0 && errno == EINTR) { continue; }
+            if (Read <= 0) { return std::nullopt; }
+            Done += static_cast<std::size_t>(Read);
+        }
+        return Data;
+    }
+
+    void WriteFileAtomically(const std::filesystem::path& File, const std::string_view Contents) {
+        const std::string Temporary = File.native() + ".tmp";
+        const auto Fail             = [&](const std::string_view What, const int Error) {
+            throw std::runtime_error(
+              std::format("could not {} {}: {}", What, PathToUtf8(File), SystemErrorMessage(Error)));
+        };
+
+        {
+            FileHandle Handle {open(Temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)};
+            if (Handle.Native < 0) { Fail("create", errno); }
+
+            std::size_t Done = 0;
+            while (Done < Contents.size()) {
+                const ssize_t Written = write(Handle.Native, Contents.data() + Done, Contents.size() - Done);
+                if (Written < 0) {
+                    if (errno == EINTR) { continue; }
+                    const int Error = errno;
+                    unlink(Temporary.c_str());
+                    Fail("write", Error);
+                }
+                Done += static_cast<std::size_t>(Written);
+            }
+            // Without this the rename can reach the disk before the data does, leaving an empty file after a crash
+            if (fsync(Handle.Native) != 0) {
+                const int Error = errno;
+                unlink(Temporary.c_str());
+                Fail("flush", Error);
+            }
+        }
+
+        if (std::rename(Temporary.c_str(), File.c_str()) != 0) {
+            const int Error = errno;
+            unlink(Temporary.c_str());
+            Fail("replace", Error);
+        }
+
+        // Makes the rename itself durable. Best effort: some file systems can't sync a folder.
+        const std::filesystem::path Parent = File.parent_path().empty() ? "." : File.parent_path();
+        if (const FileHandle Folder {open(Parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)}; Folder.Native >= 0) {
+            fsync(Folder.Native);
+        }
+    }
+#endif
 }  // namespace Tori

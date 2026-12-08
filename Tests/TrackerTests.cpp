@@ -41,15 +41,15 @@ namespace {
         return Request;
     }
 
-    std::uint16_t LocalPort(const SOCKET Socket) {
+    std::uint16_t LocalPort(const SocketHandle Socket) {
         sockaddr_storage Address {};
-        int Length = sizeof(Address);
+        SockLen Length = sizeof(Address);
         getsockname(Socket, reinterpret_cast<sockaddr*>(&Address), &Length);
         return FromSockaddr(reinterpret_cast<const sockaddr*>(&Address))->Port;
     }
 
     UniqueSocket BindLoopback(const int Type, const int Protocol) {
-        EnsureWinsock();
+        EnsureSockets();
         UniqueSocket Socket(socket(AF_INET, Type, Protocol));
         sockaddr_in Address {};
         Address.sin_family      = AF_INET;
@@ -80,17 +80,17 @@ namespace {
         void Serve(const std::stop_token& Stop) {
             std::vector<std::uint8_t> Buffer(2048);
             while (!Stop.stop_requested()) {
-                WSAPOLLFD Poll {_Socket.Get(), POLLRDNORM, 0};
-                if (WSAPoll(&Poll, 1, 20) <= 0) { continue; }
+                PollFd Poll {_Socket.Get(), POLLRDNORM, 0};
+                if (PollSockets(&Poll, 1, 20) <= 0) { continue; }
 
                 sockaddr_storage From {};
-                int FromLength     = sizeof(From);
-                const int Received = recvfrom(_Socket.Get(),
+                SockLen FromLength = sizeof(From);
+                const auto Received = static_cast<int>(recvfrom(_Socket.Get(),
                                               reinterpret_cast<char*>(Buffer.data()),
                                               static_cast<int>(Buffer.size()),
                                               0,
                                               reinterpret_cast<sockaddr*>(&From),
-                                              &FromLength);
+                                              &FromLength));
                 if (Received <= 0) { continue; }
 
                 ByteReader Reader(std::span(Buffer.data(), static_cast<std::size_t>(Received)));
@@ -170,15 +170,15 @@ namespace {
     private:
         void Serve(const std::stop_token& Stop) {
             while (!Stop.stop_requested()) {
-                WSAPOLLFD Poll {_Socket.Get(), POLLRDNORM, 0};
-                if (WSAPoll(&Poll, 1, 20) <= 0) { continue; }
+                PollFd Poll {_Socket.Get(), POLLRDNORM, 0};
+                if (PollSockets(&Poll, 1, 20) <= 0) { continue; }
                 const UniqueSocket Client(accept(_Socket.Get(), nullptr, nullptr));
                 if (!Client) { continue; }
 
                 std::string Request;
                 char Chunk[4096];
                 while (Request.find("\r\n\r\n") == std::string::npos) {
-                    const int Received = recv(Client.Get(), Chunk, sizeof(Chunk), 0);
+                    const auto Received = static_cast<int>(recv(Client.Get(), Chunk, sizeof(Chunk), 0));
                     if (Received <= 0) { break; }
                     Request.append(Chunk, static_cast<std::size_t>(Received));
                 }
@@ -186,8 +186,8 @@ namespace {
                     std::scoped_lock Lock(_Mutex);
                     _RequestLine = Request.substr(0, Request.find("\r\n"));
                 }
-                send(Client.Get(), _Response.data(), static_cast<int>(_Response.size()), 0);
-                shutdown(Client.Get(), SD_SEND);
+                send(Client.Get(), _Response.data(), static_cast<int>(_Response.size()), kSendFlags);
+                shutdown(Client.Get(), kShutdownSend);
             }
         }
 

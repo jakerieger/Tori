@@ -29,7 +29,7 @@ namespace Tori {
     /// the reply is malformed.
     AnnounceResponse ParseHttpAnnounceResponse(std::string_view Body);
 
-    /// @brief Announces over HTTP(S) with WinHTTP. Blocks until the tracker answers, Timeout passes, or Stop is
+    /// @brief Announces over HTTP(S). Blocks until the tracker answers, Timeout passes, or Stop is
     /// requested. Throws TrackerError.
     AnnounceResponse HttpAnnounce(const std::string& Url,
                                   const AnnounceRequest& Request,

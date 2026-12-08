@@ -14,8 +14,7 @@
 
 #include "Net/Endpoint.hpp"
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#include "Net/Socket.hpp"
 
 #include <algorithm>
 #include <charconv>

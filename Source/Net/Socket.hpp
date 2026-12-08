@@ -16,28 +16,76 @@
 
 #include "Net/Endpoint.hpp"
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#if defined(_WIN32)
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+#else
+    #include <arpa/inet.h>
+    #include <netdb.h>
+    #include <netinet/in.h>
+    #include <netinet/tcp.h>
+    #include <poll.h>
+    #include <sys/socket.h>
+    #include <unistd.h>
+#endif
 
+#include <cstddef>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace Tori {
-    /// @brief Initializes Winsock once for the process. Safe to call from any thread.
-    void EnsureWinsock();
+#if defined(_WIN32)
+    using SocketHandle = SOCKET;
+    using SockLen      = int;
+    using PollFd       = WSAPOLLFD;
 
-    /// @brief Owns a SOCKET and closes it on destruction.
+    inline constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
+    inline constexpr int kShutdownSend           = SD_SEND;
+    /// @brief Flags for every send(): nothing extra is needed on Windows.
+    inline constexpr int kSendFlags = 0;
+#else
+    using SocketHandle = int;
+    using SockLen      = socklen_t;
+    using PollFd       = pollfd;
+
+    inline constexpr SocketHandle kInvalidSocket = -1;
+    inline constexpr int kShutdownSend           = SHUT_WR;
+    /// @brief Flags for every send(): a peer that hung up mustn't raise SIGPIPE and end the process.
+    inline constexpr int kSendFlags = MSG_NOSIGNAL;
+#endif
+
+    /// @brief Initializes the socket library once for the process (Winsock on Windows; elsewhere it ignores
+    /// SIGPIPE, which TLS writes could otherwise raise). Safe to call from any thread.
+    void EnsureSockets();
+
+    void CloseSocket(SocketHandle Socket);
+    void SetNonBlocking(SocketHandle Socket);
+
+    /// @brief The error of the last failed socket call on this thread.
+    int LastSocketError();
+    /// @brief The error a non-blocking socket call reports when it would have to wait, including a connect
+    /// still in progress.
+    bool IsWouldBlock(int Error);
+    /// @brief The error a UDP socket reports when an ICMP "port unreachable" came back for an earlier send.
+    bool IsPortUnreachable(int Error);
+    std::string SocketErrorMessage(int Error);
+
+    /// @brief poll() over Count sockets. Returns how many have events, 0 on timeout, or -1 on error.
+    int PollSockets(PollFd* Fds, std::size_t Count, int TimeoutMs);
+
+    /// @brief Owns a socket and closes it on destruction.
     class UniqueSocket {
     public:
         UniqueSocket() = default;
-        explicit UniqueSocket(const SOCKET Handle) : _Handle(Handle) {}
+        explicit UniqueSocket(const SocketHandle Handle) : _Handle(Handle) {}
         ~UniqueSocket() { Reset(); }
 
-        UniqueSocket(UniqueSocket&& Other) noexcept : _Handle(std::exchange(Other._Handle, INVALID_SOCKET)) {}
+        UniqueSocket(UniqueSocket&& Other) noexcept : _Handle(std::exchange(Other._Handle, kInvalidSocket)) {}
         UniqueSocket& operator=(UniqueSocket&& Other) noexcept {
             if (this != &Other) {
                 Reset();
-                _Handle = std::exchange(Other._Handle, INVALID_SOCKET);
+                _Handle = std::exchange(Other._Handle, kInvalidSocket);
             }
             return *this;
         }
@@ -45,22 +93,22 @@ namespace Tori {
         UniqueSocket(const UniqueSocket&)            = delete;
         UniqueSocket& operator=(const UniqueSocket&) = delete;
 
-        [[nodiscard]] SOCKET Get() const { return _Handle; }
-        explicit operator bool() const { return _Handle != INVALID_SOCKET; }
+        [[nodiscard]] SocketHandle Get() const { return _Handle; }
+        explicit operator bool() const { return _Handle != kInvalidSocket; }
 
         void Reset() {
-            if (_Handle != INVALID_SOCKET) {
-                closesocket(_Handle);
-                _Handle = INVALID_SOCKET;
+            if (_Handle != kInvalidSocket) {
+                CloseSocket(_Handle);
+                _Handle = kInvalidSocket;
             }
         }
 
     private:
-        SOCKET _Handle = INVALID_SOCKET;
+        SocketHandle _Handle = kInvalidSocket;
     };
 
-    /// @brief Fills Out and returns the address length to pass to Winsock.
-    int ToSockaddr(const Endpoint& Address, sockaddr_storage& Out);
+    /// @brief Fills Out and returns the address length to pass to the socket calls.
+    SockLen ToSockaddr(const Endpoint& Address, sockaddr_storage& Out);
 
     /// @brief Returns nullopt for families other than IPv4 and IPv6.
     std::optional<Endpoint> FromSockaddr(const sockaddr* Address);

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tori
+GenericName=BitTorrent Client
+Comment=Download and share files with BitTorrent
+Exec=Tori %U
+Icon=io.github.jakerieger.Tori
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+Keywords=torrent;magnet;download;
+MimeType=application/x-bittorrent;x-scheme-handler/magnet;
+StartupWMClass=io.github.jakerieger.Tori

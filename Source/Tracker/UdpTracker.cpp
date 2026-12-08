@@ -95,7 +95,7 @@ namespace Tori {
         /// Sends Packet and waits for a reply Parse accepts, resending with doubling timeouts. Returns nullopt when
         /// every attempt times out or the address is unreachable.
         template<class TParse>
-        auto Exchange(const SOCKET Socket,
+        auto Exchange(const SocketHandle Socket,
                       const std::vector<std::uint8_t>& Packet,
                       TParse&& Parse,
                       const std::stop_token& Stop,
@@ -103,8 +103,10 @@ namespace Tori {
             std::vector<std::uint8_t> Buffer(kMaxPacketSize);
 
             for (int Attempt = 0; Attempt < Timing.MaxAttempts; ++Attempt) {
-                if (send(Socket, reinterpret_cast<const char*>(Packet.data()), static_cast<int>(Packet.size()), 0) ==
-                    SOCKET_ERROR) {
+                if (send(Socket,
+                         reinterpret_cast<const char*>(Packet.data()),
+                         static_cast<int>(Packet.size()),
+                         kSendFlags) < 0) {
                     return {};
                 }
 
@@ -116,13 +118,13 @@ namespace Tori {
 
                     const auto Wait = std::min(std::chrono::duration_cast<std::chrono::milliseconds>(Deadline - Now),
                                                std::chrono::milliseconds(kPollSlice));
-                    WSAPOLLFD Poll {Socket, POLLRDNORM, 0};
-                    if (WSAPoll(&Poll, 1, std::max(1, static_cast<int>(Wait.count()))) <= 0) { continue; }
+                    PollFd Poll {Socket, POLLRDNORM, 0};
+                    if (PollSockets(&Poll, 1, std::max(1, static_cast<int>(Wait.count()))) <= 0) { continue; }
 
-                    const int Received =
-                      recv(Socket, reinterpret_cast<char*>(Buffer.data()), static_cast<int>(Buffer.size()), 0);
-                    if (Received == SOCKET_ERROR) {
-                        // WSAECONNRESET here means an ICMP port unreachable came back: nothing is listening
+                    const auto Received = static_cast<int>(
+                      recv(Socket, reinterpret_cast<char*>(Buffer.data()), static_cast<int>(Buffer.size()), 0));
+                    if (Received < 0) {
+                        // Usually an ICMP port unreachable came back: nothing is listening
                         return {};
                     }
                     if (auto Result =
@@ -142,7 +144,7 @@ namespace Tori {
             const UniqueSocket Socket(socket(Address.ai_family, SOCK_DGRAM, IPPROTO_UDP));
             if (!Socket) { return std::nullopt; }  // e.g. no IPv6 on this machine
             // Connecting a UDP socket filters out datagrams from anyone but the tracker
-            if (connect(Socket.Get(), Address.ai_addr, static_cast<int>(Address.ai_addrlen)) != 0) {
+            if (connect(Socket.Get(), Address.ai_addr, static_cast<SockLen>(Address.ai_addrlen)) != 0) {
                 return std::nullopt;
             }
             const bool IsV6 = Address.ai_family == AF_INET6;
@@ -221,7 +223,7 @@ namespace Tori {
         const std::optional<UdpTrackerAddress> Address = ParseUdpTrackerUrl(Url);
         if (!Address) { throw TrackerError("invalid UDP tracker URL"); }
 
-        EnsureWinsock();
+        EnsureSockets();
         addrinfo Hints {};
         Hints.ai_family   = AF_UNSPEC;
         Hints.ai_socktype = SOCK_DGRAM;
